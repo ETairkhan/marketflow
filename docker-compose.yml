@@ -1,12 +1,53 @@
 version: "3.8"
 
 services:
-  exchange:
+  exchange1:
     image: exchange1:latest
+    hostname: exchange1
     ports:
       - "40101:40101"
     networks:
-      - app-network
+      marketflow-network:
+        aliases:
+          - exchange
+    healthcheck:
+      test: ["CMD", "nc", "-z", "localhost", "40101"]
+      interval: 5s
+      timeout: 2s
+      retries: 3
+      start_period: 10s
+
+  exchange2:
+    image: exchange2:latest
+    hostname: exchange2
+    ports:
+      - "40102:40102"
+    networks:
+      marketflow-network:
+        aliases:
+          - exchange
+    healthcheck:
+      test: ["CMD", "nc", "-z", "localhost", "40102"]
+      interval: 5s
+      timeout: 2s
+      retries: 3
+      start_period: 10s
+
+  exchange3:
+    image: exchange3:latest
+    hostname: exchange3
+    ports:
+      - "40103:40103"
+    networks:
+      marketflow-network:
+        aliases:
+          - exchange
+    healthcheck:
+      test: ["CMD", "nc", "-z", "localhost", "40103"]
+      interval: 5s
+      timeout: 2s
+      retries: 3
+      start_period: 10s
 
   db:
     image: postgres:16
@@ -26,7 +67,7 @@ services:
       start_period: 30s
       timeout: 10s
     networks:
-      - app-network
+      - marketflow-network
   
   redis:
     image: redis:latest
@@ -41,11 +82,17 @@ services:
       retries: 5
       start_period: 30s
     networks:
-      - app-network
+      - marketflow-network
 
   app:
     build: .
     depends_on:
+      exchange1:
+        condition: service_healthy
+      exchange2:
+        condition: service_healthy
+      exchange3:
+        condition: service_healthy
       db:
         condition: service_healthy
       redis:
@@ -65,17 +112,24 @@ services:
       - REDIS_DB=0
       - APP_ENV=development
       - REDIS_EXPIRATION=300
-      - EXCHANGE_URL=exchange:40101  # Add this line
+      - EXCHANGE_ENDPOINTS=exchange1:40101,exchange2:40102,exchange3:40103
     volumes:
       - .:/app
     restart: unless-stopped
     networks:
-      - app-network
+      - marketflow-network
 
 volumes:
   pgdata:
   redis_data:
 
 networks:
-  app-network:
+  marketflow-network:
     driver: bridge
+    name: marketflow-network
+    attachable: true
+    ipam:
+      config:
+        - subnet: 192.168.96.0/24
+          # gateway: 192.168.96.1
+  

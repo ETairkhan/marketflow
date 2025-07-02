@@ -9,6 +9,7 @@ import (
 	"marketflow/internal/adapters/cache"
 	"marketflow/internal/adapters/postgres"
 	"marketflow/internal/app/logger"
+	"marketflow/internal/domain/models"
 	"net"
 	"net/http"
 	"os"
@@ -20,7 +21,6 @@ import (
 
 func main() {
 	// CLI flags
-
 
 	// Load config and init logger
 	cfg := config.Load()
@@ -82,15 +82,47 @@ func main() {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
+	// Replace the problematic connection code with proper error handling
+	conn, err := net.Dial("tcp", "exchange1:40101") // Use service name directly
+	if err != nil {
+		logger.Error("Failed to connect to exchange1", "error", err)
+		// Try fallback exchanges if needed
+		conn, err = net.Dial("tcp", "exchange2:40102")
+		if err != nil {
+			logger.Error("Failed to connect to exchange2", "error", err)
+			conn, err = net.Dial("tcp", "exchange3:40103")
+			if err != nil {
+				logger.Error("Failed to connect to all exchanges", "error", err)
+				return
+			}
+		}
+	}
+	defer conn.Close()
 
-	conn, _ := net.Dial("tcp", "exchange:40101")
-    conn.Write([]byte("TEST\n"))
-    buf := make([]byte, 1024)
-    n, _ := conn.Read(buf)
-    fmt.Println("Received:", string(buf[:n]))
-	
+	// Add timeout for write/read operations
+	conn.SetDeadline(time.Now().Add(5 * time.Second))
+	_, err = conn.Write([]byte("TEST\n"))
+	if err != nil {
+		logger.Error("Failed to write to exchange", "error", err)
+		return
+	}
+
+	buf := make([]byte, 1024)
+	n, err := conn.Read(buf)
+	if err != nil {
+		logger.Error("Failed to read from exchange", "error", err)
+		return
+	}
+	logger.Info("Exchange response", "data", string(buf[:n]))
+
 	port := flag.Int("port", 8080, "Port number")
 	flag.Parse()
+
+	exchangePool := models.NewExchangePool([]string{
+		"exchange1:40101",
+		"exchange2:40102",
+		"exchange3:40103",
+	})
 
 	// Start background worker for data fetching and saving
 	go func() {
@@ -100,40 +132,50 @@ func main() {
 		defer ticker.Stop()
 
 		logger.Info("Background worker started")
-			select {
-			case <-ticker.C:
-				logger.Debug("Starting data fetch cycle")
+		select {
+		case <-ticker.C:
+			logger.Debug("Starting data fetch cycle")
 
-				// Fetch data from endpoint
-				prices, err := cache.FetchDataFromEndpoint()
-				if err != nil {
-					logger.Error("Error fetching data", "error", err)
-					
-				}
-				logger.Debug("Fetched prices", "count", len(prices), "first_symbol", prices[0].Symbol)
-
-				// Cache data in Redis
-				if err := cache.CacheDataInRedis(prices); err != nil {
-					logger.Error("Error caching data in Redis", "error", err)
-					
-				}
-				logger.Debug("Successfully cached prices in Redis")
-
-				// Save data to PostgreSQL
-				if err := postgres.SavePrices(db, prices); err != nil {
-					logger.Error("Error saving prices to PostgreSQL", "error", err, "prices", prices)
-					
-				}
-				logger.Info("Successfully processed prices",
-					"count", len(prices),
-					"redis_success", true,
-					"postgres_success", true)
-
-			case <-ctx.Done():
-				logger.Info("Stopping background worker")
-				return
+			conn, err := exchangePool.GetConnection()
+			if err != nil {
+				logger.Error("Failed to get exchange connection", "error", err)
 			}
-		
+
+			// Set timeouts
+			conn.SetDeadline(time.Now().Add(10 * time.Second))
+
+			// Send request
+			if _, err := conn.Write([]byte("GET_PRICES\n")); err != nil {
+				logger.Error("Failed to write to exchange", "error", err)
+				conn.Close()
+			}
+			
+			// Fetch data from endpoint
+			prices, err := cache.FetchDataFromEndpoint(conn)
+			if err != nil {
+				logger.Error("Error fetching data", "error", err)
+			}
+			logger.Debug("Fetched prices", "count", len(prices), "first_symbol", prices[0].Symbol)
+
+			// Cache data in Redis
+			if err := cache.CacheDataInRedis(prices); err != nil {
+				logger.Error("Error caching data in Redis", "error", err)
+			}
+			logger.Debug("Successfully cached prices in Redis")
+
+			// Save data to PostgreSQL
+			if err := postgres.SavePrices(db, prices); err != nil {
+				logger.Error("Error saving prices to PostgreSQL", "error", err, "prices", prices)
+			}
+			logger.Info("Successfully processed prices",
+				"count", len(prices),
+				"redis_success", true,
+				"postgres_success", true)
+
+		case <-ctx.Done():
+			logger.Info("Stopping background worker")
+			return
+		}
 	}()
 
 	// Start server in a separate goroutine

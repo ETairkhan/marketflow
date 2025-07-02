@@ -50,12 +50,11 @@ func CloseRedis() error {
 	return nil
 }
 
-func FetchDataFromEndpoint() ([]models.Price, error) {
+func FetchDataFromEndpoint(conn net.Conn) ([]models.Price, error) {
     const (
         maxRetries   = 3
-        batchSize    = 250  // Expected number of prices
         dialTimeout  = 3 * time.Second
-        readTimeout  = 5 * time.Second
+        readTimeout  = 10 * time.Second
     )
 
     var (
@@ -63,45 +62,44 @@ func FetchDataFromEndpoint() ([]models.Price, error) {
         lastErr error
     )
 
-    // Retry loop
-    for i := 0; i < maxRetries; i++ {
-        conn, err := net.DialTimeout("tcp", "exchange:40101", dialTimeout)
-        if err != nil {
-            lastErr = fmt.Errorf("connection failed (attempt %d): %v", i+1, err)
-            time.Sleep(time.Duration(i) * time.Second) // Backoff
-            continue
-        }
-        defer conn.Close()
-
-        conn.SetReadDeadline(time.Now().Add(readTimeout))
-
-        scanner := bufio.NewScanner(conn)
-        prices = nil // Reset buffer
-
-        // Read all lines
-        for scanner.Scan() {
-            var price models.Price
-            if err := json.Unmarshal(scanner.Bytes(), &price); err != nil {
-                lastErr = fmt.Errorf("invalid JSON (attempt %d): %v", i+1, err)
-                break
-            }
-            prices = append(prices, price)
-        }
-
-        // Validate batch size
-        if len(prices) == batchSize {
-            return prices, nil  // Success
-        } else if len(prices) > 0 {
-            lastErr = fmt.Errorf("incomplete batch (got %d, expected %d)", len(prices), batchSize)
-        }
-
-        // Exponential backoff before retry
-        time.Sleep(time.Duration(i*i) * time.Second)
+    // Try all available exchanges
+    endpoints := []string{
+        "exchange1:40101",
+        "exchange2:40102", 
+        "exchange3:40103",
     }
 
-    return nil, fmt.Errorf("failed after %d retries: %v", maxRetries, lastErr)
-}
+    for _, endpoint := range endpoints {
+        for i := 0; i < maxRetries; i++ {
+            scanner := bufio.NewScanner(conn)
+            scanner.Buffer(make([]byte, 1024*1024), 1024*1024) // 1MB buffer
+			prices = nil  // Reset bufer
 
+            for scanner.Scan() {
+                var price models.Price
+                if err := json.Unmarshal(scanner.Bytes(), &price); err != nil {
+                    lastErr = fmt.Errorf("invalid JSON from %s: %v", endpoint, err)
+                    break
+                }
+                prices = append(prices, price)
+            }
+
+            if err := scanner.Err(); err != nil {
+                lastErr = fmt.Errorf("read error from %s: %v", endpoint, err)
+                continue
+            }
+
+            if len(prices) > 0 {
+                return prices, nil
+            }
+        }
+    }
+
+    if len(prices) == 0 {
+        return nil, fmt.Errorf("failed after %d attempts to all endpoints. Last error: %v", maxRetries, lastErr)
+    }
+    return prices, nil
+}
 // CacheDataInRedis - improved version
 func CacheDataInRedis(prices []models.Price) error {
 	ctx := context.Background()

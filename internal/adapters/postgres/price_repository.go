@@ -47,3 +47,4 @@ func SavePrices(db *sql.DB, prices []models.Price) error {
 	logger.Info("Successfully saved prices", "count", len(prices))
 	return nil
 }
+

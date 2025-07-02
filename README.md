@@ -2,6 +2,8 @@ how to read exchange file:
 
 ```bash
 docker load -i exchange/exchange1_amd64.tar
+docker load -i exchange/exchange2_amd64.tar
+docker load -i exchange/exchange3_amd64.tar
 ```
 
 after this you will see:
