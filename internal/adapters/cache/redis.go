@@ -50,56 +50,63 @@ func CloseRedis() error {
 	return nil
 }
 
-func FetchDataFromEndpoint(conn net.Conn) ([]models.Price, error) {
-    const (
-        maxRetries   = 3
-        dialTimeout  = 3 * time.Second
-        readTimeout  = 10 * time.Second
-    )
+func FetchDataFromEndpoint(endpoint string) ([]models.Price, error) {
+	const (
+		maxRetries  = 3
+		dialTimeout = 3 * time.Second
+		readTimeout = 10 * time.Second
+	)
 
-    var (
-        prices []models.Price
-        lastErr error
-    )
+	var (
+		prices  []models.Price
+		lastErr error
+	)
 
-    // Try all available exchanges
-    endpoints := []string{
-        "exchange1:40101",
-        "exchange2:40102", 
-        "exchange3:40103",
-    }
+	for i := 0; i < maxRetries; i++ {
+		conn, err := net.DialTimeout("tcp", endpoint, dialTimeout)
+		if err != nil {
+			lastErr = fmt.Errorf("dial error: %v", err)
+			continue
+		}
+		defer conn.Close()
 
-    for _, endpoint := range endpoints {
-        for i := 0; i < maxRetries; i++ {
-            scanner := bufio.NewScanner(conn)
-            scanner.Buffer(make([]byte, 1024*1024), 1024*1024) // 1MB buffer
-			prices = nil  // Reset bufer
+		// Set read deadline
+		conn.SetReadDeadline(time.Now().Add(readTimeout))
 
-            for scanner.Scan() {
-                var price models.Price
-                if err := json.Unmarshal(scanner.Bytes(), &price); err != nil {
-                    lastErr = fmt.Errorf("invalid JSON from %s: %v", endpoint, err)
-                    break
-                }
-                prices = append(prices, price)
-            }
+		// Send request
+		if _, err := conn.Write([]byte("GET_PRICES\n")); err != nil {
+			lastErr = fmt.Errorf("write error: %v", err)
+			continue
+		}
 
-            if err := scanner.Err(); err != nil {
-                lastErr = fmt.Errorf("read error from %s: %v", endpoint, err)
-                continue
-            }
+		scanner := bufio.NewScanner(conn)
+		scanner.Buffer(make([]byte, 1024*1024), 1024*1024) // 1MB buffer
 
-            if len(prices) > 0 {
-                return prices, nil
-            }
-        }
-    }
+		for scanner.Scan() {
+			var price models.Price
+			if err := json.Unmarshal(scanner.Bytes(), &price); err != nil {
+				lastErr = fmt.Errorf("invalid JSON: %v", err)
+				break
+			}
+			prices = append(prices, price)
+		}
 
-    if len(prices) == 0 {
-        return nil, fmt.Errorf("failed after %d attempts to all endpoints. Last error: %v", maxRetries, lastErr)
-    }
-    return prices, nil
+		if err := scanner.Err(); err != nil {
+			lastErr = fmt.Errorf("read error: %v", err)
+			continue
+		}
+
+		if len(prices) > 0 {
+			return prices, nil
+		}
+	}
+
+	if len(prices) == 0 {
+		return nil, fmt.Errorf("failed after %d attempts. Last error: %v", maxRetries, lastErr)
+	}
+	return prices, nil
 }
+
 // CacheDataInRedis - improved version
 func CacheDataInRedis(prices []models.Price) error {
 	ctx := context.Background()

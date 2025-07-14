@@ -1,6 +1,7 @@
 package models
 
 import (
+	"fmt"
 	"net"
 	"sync"
 	"sync/atomic"
@@ -13,23 +14,32 @@ type ExchangePool struct {
 	mu        sync.Mutex
 }
 
-
 func NewExchangePool(endpoints []string) *ExchangePool {
-    return &ExchangePool{
-        endpoints: endpoints,
-    }
+	return &ExchangePool{
+		endpoints: endpoints,
+	}
 }
 
+// In models/exchange_pool.go, enhance GetConnection:
 func (p *ExchangePool) GetConnection() (net.Conn, error) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
+	const maxAttempts = 3
+	var lastErr error
 
-	// Safe type conversion for the modulo operation
-	idx := int(atomic.LoadUint32(&p.current)) % len(p.endpoints)
-	endpoint := p.endpoints[idx]
+	for attempt := 0; attempt < maxAttempts; attempt++ {
+		p.mu.Lock()
+		idx := int(atomic.LoadUint32(&p.current)) % len(p.endpoints)
+		endpoint := p.endpoints[idx]
+		atomic.AddUint32(&p.current, 1)
+		p.mu.Unlock()
 
-	// Increment for next call
-	atomic.AddUint32(&p.current, 1)
+		conn, err := net.DialTimeout("tcp", endpoint, 3*time.Second)
+		if err == nil {
+			return conn, nil
+		}
 
-	return net.DialTimeout("tcp", endpoint, 3*time.Second)
+		lastErr = err
+		time.Sleep(time.Duration(attempt+1) * time.Second) // Exponential backoff
+	}
+
+	return nil, fmt.Errorf("failed to connect after %d attempts: %v", maxAttempts, lastErr)
 }
