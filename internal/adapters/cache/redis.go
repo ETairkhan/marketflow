@@ -54,7 +54,7 @@ func FetchDataFromEndpoint(endpoint string) ([]models.Price, error) {
 	const (
 		maxRetries  = 3
 		dialTimeout = 3 * time.Second
-		readTimeout = 10 * time.Second
+		readTimeout = 30 * time.Second
 	)
 
 	var (

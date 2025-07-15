@@ -82,37 +82,37 @@ func main() {
 	defer cancel()
 
 	// Replace the problematic connection code with proper error handling
-	conn, err := net.Dial("tcp", "exchange1:40101") // Use service name directly
-	if err != nil {
-		logger.Error("Failed to connect to exchange1", "error", err)
-		// Try fallback exchanges if needed
-		conn, err = net.Dial("tcp", "exchange2:40102")
-		if err != nil {
-			logger.Error("Failed to connect to exchange2", "error", err)
-			conn, err = net.Dial("tcp", "exchange3:40103")
-			if err != nil {
-				logger.Error("Failed to connect to all exchanges", "error", err)
-				return
-			}
-		}
-	}
-	defer conn.Close()
+	// conn, err := net.Dial("tcp", "exchange1:40101") // Use service name directly
+	// if err != nil {
+	// 	logger.Error("Failed to connect to exchange1", "error", err)
+	// 	// Try fallback exchanges if needed
+	// 	conn, err = net.Dial("tcp", "exchange2:40102")
+	// 	if err != nil {
+	// 		logger.Error("Failed to connect to exchange2", "error", err)
+	// 		conn, err = net.Dial("tcp", "exchange3:40103")
+	// 		if err != nil {
+	// 			logger.Error("Failed to connect to all exchanges", "error", err)
+	// 			return
+	// 		}
+	// 	}
+	// }
+	// defer conn.Close()
 
 	// Add timeout for write/read operations
-	conn.SetDeadline(time.Now().Add(5 * time.Second))
-	_, err = conn.Write([]byte("TEST\n"))
-	if err != nil {
-		logger.Error("Failed to write to exchange", "error", err)
-		return
-	}
+	// conn.SetDeadline(time.Now().Add(5 * time.Second))
+	// _, err = conn.Write([]byte("TEST\n"))
+	// if err != nil {
+	// 	logger.Error("Failed to write to exchange", "error", err)
+	// 	return
+	// }
 
-	buf := make([]byte, 1024)
-	n, err := conn.Read(buf)
-	if err != nil {
-		logger.Error("Failed to read from exchange", "error", err)
-		return
-	}
-	logger.Info("Exchange response", "data", string(buf[:n]))
+	// buf := make([]byte, 1024)
+	// n, err := conn.Read(buf)
+	// if err != nil {
+	// 	logger.Error("Failed to read from exchange", "error", err)
+	// 	return
+	// }
+	// logger.Info("Exchange response", "data", string(buf[:n]))
 
 	port := flag.Int("port", 8080, "Port number")
 	flag.Parse()
@@ -121,51 +121,62 @@ func main() {
 	// In main.go, modify the background worker:
 	go func() {
 		defer wg.Done()
-
-		ticker := time.NewTicker(3 * time.Second)
+		ticker := time.NewTicker(10 * time.Second) // Increased interval to reduce load
 		defer ticker.Stop()
-
+	
 		logger.Info("Background worker started")
-
+		exchangeOrder := []string{"exchange1:40101", "exchange2:40102", "exchange3:40103"}
+	
 		for {
 			select {
 			case <-ticker.C:
-				logger.Debug("Starting data fetch cycle")
-
-				// Try all exchanges
-				for _, endpoint := range []string{"exchange1:40101", "exchange2:40102", "exchange3:40103"} {
+				logger.Debug("Starting new data fetch cycle")
+	
+				// Process exchanges in strict sequence with delays
+				for i, endpoint := range exchangeOrder {
+					logger.Debug(fmt.Sprintf("Processing exchange %d/%d", i+1, len(exchangeOrder)), 
+						"endpoint", endpoint)
+	
+					// Add delay between exchanges (except first)
+					if i > 0 {
+						time.Sleep(2 * time.Second) // Pause between exchanges
+					}
+	
 					prices, err := cache.FetchDataFromEndpoint(endpoint)
 					if err != nil {
-						logger.Error("Error fetching from "+endpoint, "error", err)
-						continue
+						logger.Error("Exchange fetch failed",
+							"exchange", endpoint,
+							"error", err)
+						continue // Move to next exchange
 					}
-
+	
 					if len(prices) == 0 {
-						logger.Warn("No prices received from " + endpoint)
+						logger.Warn("Received empty price set",
+							"exchange", endpoint)
 						continue
 					}
-
-					// Cache data in Redis
+	
+					// Cache data
 					if err := cache.CacheDataInRedis(prices); err != nil {
-						logger.Error("Error caching data in Redis", "error", err)
+						logger.Error("Redis cache failed",
+							"exchange", endpoint,
+							"error", err)
 						continue
 					}
-
-					// Save data to PostgreSQL
+	
+					// Save to database
 					if err := postgres.SavePrices(db, prices); err != nil {
-						logger.Error("Error saving prices to PostgreSQL", "error", err)
+						logger.Error("Database save failed",
+							"exchange", endpoint,
+							"error", err)
 						continue
 					}
-
-					logger.Info("Successfully processed prices",
-						"count", len(prices),
+	
+					logger.Info("Successfully processed exchange",
 						"exchange", endpoint,
-						"redis_success", true,
-						"postgres_success", true)
-
-					break // Success, don't try other exchanges
+						"priceCount", len(prices))
 				}
-
+	
 			case <-ctx.Done():
 				logger.Info("Stopping background worker")
 				return
