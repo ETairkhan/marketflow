@@ -1,0 +1,23 @@
+port: 8080
+mode: live
+postgres:
+  host: postgres
+  port: 5432
+  user: user
+  password: password
+  database: marketflow
+redis:
+  host: redis
+  port: 6379
+  password: ""
+  database: 0
+exchanges:
+  - name: exchange1
+    host: exchange1
+    port: 40101
+  - name: exchange2
+    host: exchange2
+    port: 40102
+  - name: exchange3
+    host: exchange3
+    port: 40103
