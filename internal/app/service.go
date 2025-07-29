@@ -2,13 +2,12 @@ package app
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
-	"sync"
-	"time"
-
 	"marketflow/internal/adapters/cache"
 	"marketflow/internal/adapters/storage"
 	"marketflow/internal/domain"
+	"time"
 )
 
 type Service struct {
@@ -16,27 +15,24 @@ type Service struct {
 	store  *storage.PostgresAdapter
 	logger *slog.Logger
 	mode   string
-	mu     sync.RWMutex
 }
 
 func NewService(cache *cache.RedisAdapter, store *storage.PostgresAdapter, logger *slog.Logger) *Service {
-	return &Service{cache: cache, store: store, logger: logger, mode: "live"}
+	return &Service{
+		cache:  cache,
+		store:  store,
+		logger: logger,
+		mode:   "Live",
+	}
 }
 
 func (s *Service) SetMode(mode string) {
-	s.mu.Lock()
 	s.mode = mode
-	s.mu.Unlock()
 }
 
-func (s *Service) GetMode() string {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	return s.mode
-}
-
-func (s *Service) ProcessPriceUpdate(ctx context.Context, update domain.PriceUpdate) error {
-	if err := s.cache.SavePrice(ctx, update); err != nil {
+func (s *Service) SavePrice(ctx context.Context, update domain.PriceUpdate) error {
+	err := s.cache.SavePrice(ctx, update)
+	if err != nil {
 		s.logger.Warn("Failed to cache price, continuing with PostgreSQL", "error", err)
 	}
 	return nil
@@ -51,50 +47,69 @@ func (s *Service) GetLatestPrice(ctx context.Context, exchange, pair string) (fl
 }
 
 func (s *Service) GetHighestPrice(ctx context.Context, exchange, pair string, duration time.Duration) (float64, error) {
-	aggregates, err := s.store.GetAggregates(ctx, exchange, pair, duration)
-	if err != nil {
-		return 0, err
-	}
-	if len(aggregates) == 0 {
-		return 0, nil
-	}
-	maxPrice := aggregates[0].MaxPrice
-	for _, agg := range aggregates[1:] {
-		if agg.MaxPrice > maxPrice {
-			maxPrice = agg.MaxPrice
+	if exchange == "" {
+		exchanges := []string{"exchange1", "exchange2", "exchange3"}
+		var maxPrice float64
+		for _, ex := range exchanges {
+			price, err := s.store.GetHighestPrice(ctx, ex, pair, duration)
+			if err != nil {
+				s.logger.Debug("No price found for exchange", "exchange", ex, "pair", pair, "error", err)
+				continue
+			}
+			if price > maxPrice {
+				maxPrice = price
+			}
 		}
+		if maxPrice == 0 {
+			return 0, fmt.Errorf("no price found for %s", pair)
+		}
+		return maxPrice, nil
 	}
-	return maxPrice, nil
+	return s.store.GetHighestPrice(ctx, exchange, pair, duration)
 }
 
 func (s *Service) GetLowestPrice(ctx context.Context, exchange, pair string, duration time.Duration) (float64, error) {
-	aggregates, err := s.store.GetAggregates(ctx, exchange, pair, duration)
-	if err != nil {
-		return 0, err
-	}
-	if len(aggregates) == 0 {
-		return 0, nil
-	}
-	minPrice := aggregates[0].MinPrice
-	for _, agg := range aggregates[1:] {
-		if agg.MinPrice < minPrice {
-			minPrice = agg.MinPrice
+	if exchange == "" {
+		exchanges := []string{"exchange1", "exchange2", "exchange3"}
+		var minPrice float64
+		first := true
+		for _, ex := range exchanges {
+			price, err := s.store.GetLowestPrice(ctx, ex, pair, duration)
+			if err != nil {
+				s.logger.Debug("No price found for exchange", "exchange", ex, "pair", pair, "error", err)
+				continue
+			}
+			if first || price < minPrice {
+				minPrice = price
+				first = false
+			}
 		}
+		if first {
+			return 0, fmt.Errorf("no price found for %s", pair)
+		}
+		return minPrice, nil
 	}
-	return minPrice, nil
+	return s.store.GetLowestPrice(ctx, exchange, pair, duration)
 }
 
 func (s *Service) GetAveragePrice(ctx context.Context, exchange, pair string, duration time.Duration) (float64, error) {
-	aggregates, err := s.store.GetAggregates(ctx, exchange, pair, duration)
-	if err != nil {
-		return 0, err
+	if exchange == "" {
+		exchanges := []string{"exchange1", "exchange2", "exchange3"}
+		var sum float64
+		count := 0
+		for _, ex := range exchanges {
+			price, err := s.store.GetAveragePrice(ctx, ex, pair, duration)
+			if err != nil {
+				s.logger.Debug("No price found for exchange", "exchange", ex, "pair", pair, "error", err)
+				continue
+			}
+			sum += price
+			count++
+		}
+		if count == 0 {
+			return 0, fmt.Errorf("no price found for %s", pair)
+		}
+		return sum / float64(count), nil
 	}
-	if len(aggregates) == 0 {
-		return 0, nil
-	}
-	var sum float64
-	for _, agg := range aggregates {
-		sum += agg.AveragePrice
-	}
-	return sum / float64(len(aggregates)), nil
+	return s.store.GetAveragePrice(ctx, exchange, pair, duration)
 }

@@ -5,6 +5,10 @@ import (
 	"time"
 )
 
+type Exchange interface {
+	FetchPrices(ctx context.Context, priceChan chan<- PriceUpdate)
+}
+
 type PriceUpdate struct {
 	Exchange  string
 	Pair      string
@@ -19,8 +23,4 @@ type Aggregate struct {
 	AveragePrice float64
 	MinPrice     float64
 	MaxPrice     float64
-}
-
-type Exchange interface {
-	FetchPrices(ctx context.Context, priceChan chan<- PriceUpdate)
 }

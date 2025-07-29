@@ -2,13 +2,12 @@ package exchange
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
+	"marketflow/internal/domain"
 	"math/rand"
 	"net"
 	"time"
-	"fmt"
-
-	"marketflow/internal/domain"
 )
 
 type TestExchange struct {
@@ -19,7 +18,12 @@ type TestExchange struct {
 }
 
 func NewTestExchange(name, host string, port int, logger *slog.Logger) *TestExchange {
-	return &TestExchange{name: name, host: host, port: port, logger: logger}
+	return &TestExchange{
+		name:   name,
+		host:   host,
+		port:   port,
+		logger: logger,
+	}
 }
 
 func (e *TestExchange) FetchPrices(ctx context.Context, priceChan chan<- domain.PriceUpdate) {
@@ -55,7 +59,7 @@ func (e *TestExchange) FetchPrices(ctx context.Context, priceChan chan<- domain.
 						return
 					default:
 						pair := pairs[rand.Intn(len(pairs))]
-						price := 1000.0 + rand.Float64()*10000.0
+						price := 1000.0 + rand.Float64()*1000.0
 						update := domain.PriceUpdate{
 							Exchange:  e.name,
 							Pair:      pair,

@@ -36,17 +36,17 @@ services:
       - "6379:6379"
 
   exchange1:
-    image: exchange1-amd64
+    image: exchange1-arm64
     ports:
       - "40101:40101"
 
   exchange2:
-    image: exchange2-amd64
+    image: exchange2-arm64
     ports:
       - "40102:40102"
 
   exchange3:
-    image: exchange3-amd64
+    image: exchange3-arm64
     ports:
       - "40103:40103"
 

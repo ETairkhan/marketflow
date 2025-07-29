@@ -3,12 +3,11 @@ package processor
 import (
 	"context"
 	"log/slog"
-	"sync"
-	"time"
-
 	"marketflow/internal/adapters/cache"
 	"marketflow/internal/adapters/storage"
 	"marketflow/internal/domain"
+	"sync"
+	"time"
 )
 
 type Processor struct {
@@ -19,13 +18,19 @@ type Processor struct {
 }
 
 func NewProcessor(exchanges []domain.Exchange, cache *cache.RedisAdapter, store *storage.PostgresAdapter, logger *slog.Logger) *Processor {
-	return &Processor{exchanges: exchanges, cache: cache, store: store, logger: logger}
+	return &Processor{
+		exchanges: exchanges,
+		cache:     cache,
+		store:     store,
+		logger:    logger,
+	}
 }
 
 func (p *Processor) Start(ctx context.Context) {
 	priceChan := make(chan domain.PriceUpdate, 100)
 	var wg sync.WaitGroup
 
+	// Start exchange price fetchers (fan-out)
 	for _, ex := range p.exchanges {
 		wg.Add(1)
 		go func(ex domain.Exchange) {
@@ -34,6 +39,7 @@ func (p *Processor) Start(ctx context.Context) {
 		}(ex)
 	}
 
+	// Start worker pool (fan-out)
 	for i := 0; i < len(p.exchanges)*5; i++ {
 		wg.Add(1)
 		go func() {
@@ -46,13 +52,12 @@ func (p *Processor) Start(ctx context.Context) {
 		}()
 	}
 
+	// Start price aggregator
 	go p.aggregatePrices(ctx)
 
-	go func() {
-		<-ctx.Done()
-		close(priceChan)
-	}()
-
+	// Wait for context cancellation
+	<-ctx.Done()
+	close(priceChan)
 	wg.Wait()
 }
 

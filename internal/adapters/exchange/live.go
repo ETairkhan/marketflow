@@ -6,10 +6,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"marketflow/internal/domain"
 	"net"
 	"time"
-
-	"marketflow/internal/domain"
 )
 
 type LiveExchange struct {
@@ -20,7 +19,18 @@ type LiveExchange struct {
 }
 
 func NewLiveExchange(name, host string, port int, logger *slog.Logger) *LiveExchange {
-	return &LiveExchange{name: name, host: host, port: port, logger: logger}
+	return &LiveExchange{
+		name:   name,
+		host:   host,
+		port:   port,
+		logger: logger,
+	}
+}
+
+type tempPriceUpdate struct {
+	Symbol    string  `json:"symbol"`
+	Price     float64 `json:"price"`
+	Timestamp int64   `json:"timestamp"`
 }
 
 func (e *LiveExchange) FetchPrices(ctx context.Context, priceChan chan<- domain.PriceUpdate) {
@@ -36,31 +46,43 @@ func (e *LiveExchange) FetchPrices(ctx context.Context, priceChan chan<- domain.
 				time.Sleep(5 * time.Second)
 				continue
 			}
+			defer conn.Close()
 
-			reader := bufio.NewReader(conn)
-			for {
+			scanner := bufio.NewScanner(conn)
+			for scanner.Scan() {
 				select {
 				case <-ctx.Done():
-					conn.Close()
+					e.logger.Info("Stopping live exchange connection", "exchange", e.name)
 					return
 				default:
-					line, err := reader.ReadString('\n')
-					if err != nil {
-						e.logger.Error("Failed to read from exchange", "exchange", e.name, "error", err)
-						conn.Close()
-						time.Sleep(5 * time.Second)
-						break
-					}
+					line := scanner.Bytes()
+					e.logger.Debug("Received raw data", "exchange", e.name, "data", string(line))
 
-					var update domain.PriceUpdate
-					if err := json.Unmarshal([]byte(line), &update); err != nil {
-						e.logger.Error("Failed to parse price update", "exchange", e.name, "error", err)
+					var tempUpdate tempPriceUpdate
+					if err := json.Unmarshal(line, &tempUpdate); err != nil {
+						e.logger.Error("Failed to parse JSON price update", "error", err, "data", string(line))
 						continue
 					}
-					update.Exchange = e.name
-					update.Timestamp = time.Now()
+
+					if tempUpdate.Symbol == "" || tempUpdate.Price < 0 || tempUpdate.Timestamp == 0 {
+						e.logger.Warn("Invalid price update received", "exchange", e.name, "data", string(line))
+						continue
+					}
+
+					timestamp := time.UnixMilli(tempUpdate.Timestamp)
+					update := domain.PriceUpdate{
+						Exchange:  e.name,
+						Pair:      tempUpdate.Symbol,
+						Price:     tempUpdate.Price,
+						Timestamp: timestamp,
+					}
+
 					priceChan <- update
+					e.logger.Debug("Sent price update", "exchange", e.name, "pair", update.Pair, "price", update.Price, "timestamp", update.Timestamp)
 				}
+			}
+			if err := scanner.Err(); err != nil {
+				e.logger.Error("Error reading from connection", "exchange", e.name, "error", err)
 			}
 		}
 	}
