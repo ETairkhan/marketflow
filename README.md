@@ -40,3 +40,5 @@ to stop the server exchange running:
 docker stop my-exchange exchange-server
 docker rm my-exchange exchange-server
 ```
+
+.
